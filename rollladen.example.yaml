@@ -1,0 +1,9 @@
+# Vorlage: als rollladen.yaml kopieren und anpassen.
+substitutions:
+  name: wohnzimmer-rollladen
+  friendly_name: Wohnzimmer Rollladen
+  # Optional, siehe README
+  # remote_unit: "12345"
+
+packages:
+  centronic: !include becker-centronic.yaml

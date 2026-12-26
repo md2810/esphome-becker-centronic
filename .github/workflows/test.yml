@@ -1,0 +1,32 @@
+name: Test
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  codec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror -I. test/test_codec.cpp -o test_codec
+      - run: ./test_codec
+
+  esphome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install esphome==2026.12.2
+      - name: Beispielkonfiguration pruefen
+        run: |
+          {
+            echo "api_encryption_key: \"$(openssl rand -base64 32)\""
+            echo 'ota_password: "nur-fuer-den-test"'
+            echo 'ap_password: "nur-fuer-den-test"'
+          } > secrets.yaml
+          esphome config rollladen.example.yaml > /dev/null

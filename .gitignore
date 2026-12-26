@@ -1,0 +1,6 @@
+# Nur Vorlagen und gemeinsamer Teil gehoeren ins Repository, nicht die eigenen Konfigurationen
+/.esphome/
+/*.yaml
+!/becker-centronic.yaml
+!/*.example.yaml
+*.log

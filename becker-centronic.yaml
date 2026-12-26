@@ -1,0 +1,274 @@
+# Becker Centronic ueber ESP32 + CC1101: gemeinsamer Teil. Einbinden wie in rollladen.example.yaml gezeigt.
+substitutions:
+  name: rollladen
+  friendly_name: Rollladen
+  # Optional: Unit-ID der vorhandenen Fernbedienung, steht nach einem Tastendruck in "Zuletzt empfangen".
+  # Damit folgt die Anzeige in Home Assistant auch der Fernbedienung.
+  remote_unit: "00000"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  includes:
+    - centronic_codec.h
+    - centronic_hub.h
+  on_boot:
+    priority: -100
+    then:
+      - lambda: centronic::hub.setup(id(radio), id(sender), id(rollladen), 0x${remote_unit});
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+  baud_rate: 115200
+
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  reboot_timeout: 0s
+  ap:
+    ssid: Rollladen-Setup
+    password: !secret ap_password
+
+captive_portal:
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+
+cc1101:
+  id: radio
+  cs_pin: GPIO5
+  gdo0_pin:
+    number: GPIO4
+    allow_other_uses: true
+  frequency: 868.283MHz
+  modulation_type: 2-FSK
+  fsk_deviation: 25.4kHz
+  symbol_rate: 5603
+  filter_bandwidth: 325kHz
+  output_power: 10.0
+
+remote_transmitter:
+  id: sender
+  pin:
+    number: GPIO4
+    allow_other_uses: true
+  carrier_duty_percent: 100%
+  non_blocking: true
+  on_transmit:
+    - cc1101.begin_tx: radio
+  on_complete:
+    - lambda: centronic::hub.on_tx_complete();
+
+interval:
+  - interval: 10ms
+    then:
+      - lambda: centronic::hub.loop();
+  - interval: 500ms
+    then:
+      - lambda: |-
+          // Einstellungen uebernehmen
+          auto &hub = centronic::hub;
+          hub.tx_enabled = id(senden_erlaubt).state;
+          hub.invert = id(polaritaet).state;
+          hub.use_remote_copy = id(sendeart).active_index().value_or(0) == 1;
+          hub.press_repeats = static_cast<int>(id(wdh_druecken).state);
+          hub.release_repeats = static_cast<int>(id(wdh_loslassen).state);
+          hub.preamble_cycles = static_cast<int>(id(praeambel).state);
+          hub.travel_s = id(fahrzeit).state;
+
+          // Werte nur bei Aenderung melden
+          if (id(zaehler_eigen).state != hub.own_counter()) id(zaehler_eigen).publish_state(hub.own_counter());
+          if (id(zaehler_kopie).state != hub.remote_counter()) id(zaehler_kopie).publish_state(hub.remote_counter());
+          if (id(unit_id).state != hub.own_unit()) id(unit_id).publish_state(hub.own_unit());
+          if (id(zuletzt_gesendet).state != hub.last_tx()) id(zuletzt_gesendet).publish_state(hub.last_tx());
+          if (id(zuletzt_empfangen).state != hub.last_rx()) id(zuletzt_empfangen).publish_state(hub.last_rx());
+          id(empfang_ok).publish_state(hub.receiving());
+
+cover:
+  - platform: template
+    id: rollladen
+    name: None
+    device_class: shutter
+    assumed_state: true
+    has_position: false
+    restore_mode: RESTORE
+    open_action:
+      - lambda: centronic::hub.press(centronic::CMD_UP);
+    close_action:
+      - lambda: centronic::hub.press(centronic::CMD_DOWN);
+    stop_action:
+      - lambda: centronic::hub.press(centronic::CMD_STOP);
+
+switch:
+  - platform: template
+    id: senden_erlaubt
+    name: Senden erlaubt
+    icon: mdi:radio-tower
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: polaritaet
+    name: Polarität invertieren
+    icon: mdi:swap-vertical
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+button:
+  - platform: template
+    name: Anlernen
+    icon: mdi:link-plus
+    entity_category: config
+    on_press:
+      - lambda: centronic::hub.pair();
+  - platform: template
+    name: Zähler synchronisieren
+    icon: mdi:sync
+    entity_category: config
+    on_press:
+      - lambda: centronic::hub.resync();
+
+select:
+  - platform: template
+    id: sendeart
+    name: Sendeart
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:
+      - Eigener Sender
+      - Kopie der Fernbedienung
+    initial_option: Eigener Sender
+
+text:
+  - platform: template
+    id: unit_id
+    name: Unit-ID eigener Sender
+    entity_category: config
+    mode: text
+    min_length: 5
+    max_length: 5
+    update_interval: never
+    lambda: return {};
+    set_action:
+      - lambda: |-
+          centronic::hub.set_own_unit(x);
+          id(unit_id).publish_state(centronic::hub.own_unit());
+
+number:
+  - platform: template
+    id: zaehler_eigen
+    name: Zähler eigener Sender
+    entity_category: config
+    mode: box
+    min_value: 0
+    max_value: 65535
+    step: 1
+    update_interval: never
+    lambda: return {};
+    set_action:
+      - lambda: centronic::hub.set_own_counter(static_cast<uint16_t>(x));
+  - platform: template
+    id: zaehler_kopie
+    name: Zähler Fernbedienung
+    entity_category: config
+    mode: box
+    min_value: 0
+    max_value: 65535
+    step: 1
+    update_interval: never
+    lambda: return {};
+    set_action:
+      - lambda: centronic::hub.set_remote_counter(static_cast<uint16_t>(x));
+  - platform: template
+    id: fahrzeit
+    name: Fahrzeit
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    mode: box
+    unit_of_measurement: s
+    min_value: 5
+    max_value: 120
+    step: 1
+    initial_value: 30
+  - platform: template
+    id: wdh_druecken
+    name: Wiederholungen Drücken
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    mode: box
+    min_value: 1
+    max_value: 8
+    step: 1
+    initial_value: 3
+  - platform: template
+    id: wdh_loslassen
+    name: Wiederholungen Loslassen
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    mode: box
+    min_value: 0
+    max_value: 8
+    step: 1
+    initial_value: 2
+  - platform: template
+    id: praeambel
+    name: Präambel
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    mode: box
+    unit_of_measurement: Takte
+    min_value: 0
+    max_value: 40
+    step: 1
+    initial_value: 12
+  - platform: template
+    id: sendeleistung
+    name: Sendeleistung
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    mode: box
+    unit_of_measurement: dBm
+    min_value: -30
+    max_value: 10
+    step: 1
+    initial_value: 10
+    on_value:
+      - lambda: id(radio).set_output_power(x);
+
+text_sensor:
+  - platform: template
+    id: zuletzt_gesendet
+    name: Zuletzt gesendet
+    entity_category: diagnostic
+  - platform: template
+    id: zuletzt_empfangen
+    name: Zuletzt empfangen
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    id: empfang_ok
+    name: Funkempfang
+    device_class: connectivity
+    entity_category: diagnostic
